@@ -53,6 +53,7 @@ type IDPServer struct {
 	lazyMux        lazy.SyncValue[http.Handler]
 	lazySigningKey lazy.SyncValue[*signingKey]
 	lazySigner     lazy.SyncValue[jose.Signer]
+	lazyATSigner   lazy.SyncValue[jose.Signer]
 
 	mu            sync.Mutex               // guards the fields below
 	code          map[string]*AuthRequest  // keyed by random hex
@@ -280,6 +281,26 @@ func (s *IDPServer) oidcSigner() (jose.Signer, error) {
 			Key:       sk.Key,
 		}, &jose.SignerOptions{EmbedJWK: false, ExtraHeaders: map[jose.HeaderKey]any{
 			jose.HeaderType: "JWT",
+			"kid":           fmt.Sprint(sk.Kid),
+		}})
+	})
+}
+
+// accessTokenSigner returns a JOSE signer for JWT access tokens (RFC 9068).
+// It uses the same key as oidcSigner, so the tokens verify against the same
+// JWKS, but marks them with the "at+jwt" type so they can't be mistaken for
+// ID tokens (RFC 9068 section 2.1).
+func (s *IDPServer) accessTokenSigner() (jose.Signer, error) {
+	return s.lazyATSigner.GetErr(func() (jose.Signer, error) {
+		sk, err := s.oidcPrivateKey()
+		if err != nil {
+			return nil, err
+		}
+		return jose.NewSigner(jose.SigningKey{
+			Algorithm: jose.RS256,
+			Key:       sk.Key,
+		}, &jose.SignerOptions{EmbedJWK: false, ExtraHeaders: map[jose.HeaderKey]any{
+			jose.HeaderType: "at+jwt",
 			"kid":           fmt.Sprint(sk.Kid),
 		}})
 	})
