@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -660,8 +661,22 @@ func (s *IDPServer) issueTokens(w http.ResponseWriter, r *http.Request, ar *Auth
 		return
 	}
 
+	// The access token is a JWT too (RFC 9068), for relying parties that
+	// validate it themselves instead of calling userinfo or introspection.
+	// It's still kept in the token store below, keyed by its full string, so
+	// userinfo, introspection and token exchange find it as before.
+	atSigner, err := s.accessTokenSigner()
+	if err != nil {
+		writeHTTPError(w, r, http.StatusInternalServerError, ecServerError, "internal server error - could not get access token signer", err)
+		return
+	}
+	at, err := jwt.Signed(atSigner).Claims(accessTokenClaims(tsClaimsWithExtra, ar.ClientID, ar.Scopes)).Serialize()
+	if err != nil {
+		writeHTTPError(w, r, http.StatusInternalServerError, ecServerError, "error creating JWT access token", err)
+		return
+	}
+
 	// Add new access token and refresh token to the token store
-	at := rands.HexString(32)
 	rt := rands.HexString(32)
 
 	s.mu.Lock()
@@ -694,6 +709,24 @@ func (s *IDPServer) issueTokens(w http.ResponseWriter, r *http.Request, ar *Auth
 	}); err != nil {
 		writeHTTPError(w, r, http.StatusInternalServerError, ecServerError, "internal server error", err)
 	}
+}
+
+// accessTokenClaims builds the claims of a JWT access token (RFC 9068) from
+// the ID token's claims: the same issuer, subject, audience, lifetime, identity
+// and extra claims from grants, so a relying party sees the same user either
+// way. It gets its own jti, plus client_id and scope (RFC 9068 section 2.2),
+// and drops nonce, which only means something in an ID token.
+func accessTokenClaims(idClaims map[string]any, clientID string, scopes []string) map[string]any {
+	m := maps.Clone(idClaims)
+	delete(m, "nonce")
+	m["jti"] = rands.HexString(32)
+	m["client_id"] = clientID
+	if len(scopes) > 0 {
+		m["scope"] = strings.Join(scopes, " ")
+	} else {
+		delete(m, "scope")
+	}
+	return m
 }
 
 // identifyClient identifies the client making the request
