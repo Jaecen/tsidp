@@ -32,6 +32,10 @@ const (
 	TokenDuration        = 5 * time.Minute
 	RefreshTokenDuration = 30 * 24 * time.Hour
 
+	// RefreshTokenReuseInterval is how long a refresh token can still be used
+	// after its first use. See handleRefreshTokenGrant.
+	RefreshTokenReuseInterval = 30 * time.Second
+
 	// AuthCodeDuration is how long an authorization code can be redeemed.
 	// RFC 6749 section 4.1.2 recommends a maximum of 10 minutes.
 	AuthCodeDuration = 5 * time.Minute
@@ -253,16 +257,31 @@ func (s *IDPServer) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	now := time.Now()
 	s.mu.Lock()
-	ar, ok := s.refreshToken[rt]
-	if ok && ar.ValidTill.Before(time.Now()) {
+	stored, ok := s.refreshToken[rt]
+	if ok && stored.ValidTill.Before(now) {
+		delete(s.refreshToken, rt)
 		ok = false
 	}
 
-	// Delete the refresh token so it can not be reused. It is intentional that
-	// refresh tokens can only be used once to prevent various race conditions.
-	// If the response is an error the user will have to reauthenticate.
-	delete(s.refreshToken, rt)
+	// A used refresh token stays valid for RefreshTokenReuseInterval, not
+	// its full lifetime. A relying party that sends several requests at once
+	// when its access token expires (the Incus web UI, for one) may refresh
+	// with the same token from each of them; were the token gone after the
+	// first, the others would get invalid_grant and sign the user out. Each
+	// use within the interval gets tokens of its own. The expiry check above
+	// and the cleanup timer remove it afterwards.
+	//
+	// The request is served from a copy taken under the lock, so later uses
+	// can't race with it.
+	var arSnapshot AuthRequest
+	if ok {
+		if reuseUntil := now.Add(RefreshTokenReuseInterval); stored.ValidTill.After(reuseUntil) {
+			stored.ValidTill = reuseUntil
+		}
+		arSnapshot = *stored
+	}
 
 	s.mu.Unlock()
 
@@ -270,6 +289,7 @@ func (s *IDPServer) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		writeHTTPError(w, r, http.StatusBadRequest, ecInvalidGrant, "invalid refresh token", nil)
 		return
 	}
+	ar := &arSnapshot
 
 	// Validate client authentication
 	if httpStatusCode, err := ar.allowRelyingParty(r); err != nil {
