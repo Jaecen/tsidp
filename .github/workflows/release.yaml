@@ -22,6 +22,8 @@ permissions:
 
 jobs:
   goreleaser:
+    # Releases are upstream's; a fork publishes only its container image.
+    if: github.repository == 'tailscale/tsidp'
     runs-on: ubuntu-latest
     steps:
       -

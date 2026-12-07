@@ -1,5 +1,15 @@
 # `tsidp` - Tailscale OpenID Connect (OIDC) Identity Provider
 
+> [!NOTE]
+> **This is a fork** of [tailscale/tsidp](https://github.com/tailscale/tsidp), so that the Incus web UI can sign in
+> with it. The `incus-oidc` branch is an upstream release plus three changes:
+>
+> - Public clients: no client secret, PKCE required ([tailscale/tsidp#182](https://github.com/tailscale/tsidp/pull/182))
+> - Access tokens are signed JWTs (RFC 9068), not opaque strings ([tailscale/tsidp#183](https://github.com/tailscale/tsidp/issues/183))
+> - A used refresh token stays valid for 30 seconds, so parallel refreshes don't sign the user out
+>
+> Images are published to `ghcr.io/jaecen/tsidp` from tags named `<upstream tag>-incus.<n>`, such as `v0.0.21-incus.1`.
+
 > [!CAUTION]
 > This is an experimental update of tsidp. It is under active development and may experience breaking changes.
 
